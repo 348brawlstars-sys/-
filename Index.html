@@ -1,0 +1,76 @@
+import cv2
+import pickle
+import face_recognition
+import numpy as np
+import time
+import os
+
+ENCODINGS_PATH = os.path.join("encodings", "encodings.pkl")
+TOLERANCE = 0.5  # مقدار حساسیت (هرچه کمتر سخت‌گیرانه‌تر)
+FRAME_RESIZE = 0.5  # برای سرعت: مقیاس فریم ورودی
+
+def load_encodings(path):
+    with open(path, "rb") as f:
+        data = pickle.load(f)
+    return data["encodings"], data["names"]
+
+def main():
+    known_encodings, known_names = load_encodings(ENCODINGS_PATH)
+    video = cv2.VideoCapture(0)  # 0 برای وب‌کم پیش‌فرض؛ یا مسیر ویدیو
+
+    if not video.isOpened():
+        print("Cannot open webcam")
+        return
+
+    fps_time = time.time()
+    while True:
+        ret, frame = video.read()
+        if not ret:
+            break
+
+        # کاهش اندازه برای سرعت
+        small = cv2.resize(frame, (0,0), fx=FRAME_RESIZE, fy=FRAME_RESIZE)
+        rgb_small = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
+
+        boxes = face_recognition.face_locations(rgb_small, model="hog")
+        encodings = face_recognition.face_encodings(rgb_small, boxes)
+
+        names = []
+        for encoding in encodings:
+            matches = face_recognition.compare_faces(known_encodings, encoding, tolerance=TOLERANCE)
+            name = "Unknown"
+
+            # استفاده از فاصله (بهترین تطابق)
+            face_distances = face_recognition.face_distance(known_encodings, encoding)
+            if len(face_distances) > 0:
+                best_idx = np.argmin(face_distances)
+                if matches[best_idx]:
+                    name = known_names[best_idx]
+            names.append(name)
+
+        # رسم روی تصویر اصلی (با اندازهٔ اصلی)
+        for ((top, right, bottom, left), name) in zip(boxes, names):
+            # مقیاس به اندازه اصلی بازگردانده شود
+            top = int(top / FRAME_RESIZE)
+            right = int(right / FRAME_RESIZE)
+            bottom = int(bottom / FRAME_RESIZE)
+            left = int(left / FRAME_RESIZE)
+
+            cv2.rectangle(frame, (left, top), (right, bottom), (0, 255, 0), 2)
+            cv2.putText(frame, name, (left, top - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0,255,0), 2)
+
+        # نمایش FPS
+        fps = 1.0 / (time.time() - fps_time)
+        fps_time = time.time()
+        cv2.putText(frame, f"FPS: {fps:.1f}", (10,30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0,255,0), 2)
+
+        cv2.imshow("Face Recognition", frame)
+        key = cv2.waitKey(1) & 0xFF
+        if key == ord("q"):
+            break
+
+    video.release()
+    cv2.destroyAllWindows()
+
+if __name__ == "__main__":
+    main()
